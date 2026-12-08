@@ -24,8 +24,8 @@ function resolvePort(rawValue) {
 
   if (!isDigitsOnly || !Number.isInteger(portNumber) || portNumber < MIN_PORT ||
     portNumber > MAX_PORT) {
-    const guidance = 'PORT must be an integer between 1024 and 65535. '
-      + 'Unset PORT to use the default of 3000.';
+    const guidance = `PORT must be an integer between ${MIN_PORT} and ${MAX_PORT}. `
+      + `Unset PORT to use the default of ${DEFAULT_PORT}.`;
     return { error: `Invalid PORT "${trimmed}": ${guidance}` };
   }
 
@@ -70,10 +70,16 @@ function handleRequest(req, res) {
       return res.destroy();
     }
 
-    const requestPath = parseRequestPath(req.url);
-    const detail = error && error.message ? error.message : String(error);
-    console.error(`Failed to handle ${req.method} ${requestPath}: ${detail}`);
-    sendPlainText(res, 500, INTERNAL_ERROR_BODY);
+    // The fault path is guarded in turn, so a failure while reporting or answering a fault
+    // destroys the connection instead of escaping the 'request' listener.
+    try {
+      const requestPath = parseRequestPath(req.url);
+      const detail = error && error.message ? error.message : String(error);
+      console.error(`Failed to handle ${req.method} ${requestPath}: ${detail}`);
+      sendPlainText(res, 500, INTERNAL_ERROR_BODY);
+    } catch {
+      res.destroy();
+    }
   }
 }
 
@@ -81,11 +87,11 @@ function handleRequest(req, res) {
 function handleServerError(error) {
   if (error.code === 'EADDRINUSE') {
     const guidance = 'Stop the process using it or set PORT to a free port '
-      + 'between 1024 and 65535.';
+      + `between ${MIN_PORT} and ${MAX_PORT}.`;
     console.error(`Failed to start server: port ${error.port} is already in use. ${guidance}`);
   } else if (error.code === 'EACCES') {
     console.error(`Failed to start server: port ${error.port} requires elevated privileges. `
-      + 'Choose a port between 1024 and 65535.');
+      + `Choose a port between ${MIN_PORT} and ${MAX_PORT}.`);
   } else {
     console.error(`Failed to start server: ${error.code} ${error.message}`);
   }
@@ -97,23 +103,32 @@ function handleServerError(error) {
 function shutdown(server, sockets, signal) {
   console.log(`Received ${signal}, shutting down`);
 
-  // Sockets are tracked and destroyed by hand because server.close() alone would keep the
-  // process alive until idle keep-alive connections time out on Node 18.0.0.
-  for (const socket of sockets) {
-    socket.destroy();
-  }
-  sockets.clear();
-
+  // The listener is closed first so no connection can be accepted into the Set after the sweep
+  // below. Sockets are then destroyed by hand because server.close() alone would keep the process
+  // alive until idle keep-alive connections time out on Node 18.0.0.
   server.close(() => {
     console.log('Server closed');
     // process.exitCode is set rather than process.exit() called, so buffered output flushes.
     process.exitCode = 0;
   });
+
+  for (const socket of sockets) {
+    socket.destroy();
+  }
+  sockets.clear();
 }
 
 // Resolves configuration, starts the server, and wires request, connection, error and
 // signal handling in the order the runtime contract requires.
 function startServer() {
+  // A console stream reports a write failure asynchronously, so the handler's try/catch never sees
+  // it and an unhandled 'error' event on it would end the process. Ignoring it keeps the fixed 500
+  // and the status-0 shutdown in control; nothing is logged, since the stream itself has failed.
+  const ignoreStreamError = () => {};
+
+  process.stdout.on('error', ignoreStreamError);
+  process.stderr.on('error', ignoreStreamError);
+
   const resolvedPort = resolvePort(process.env.PORT);
 
   if (resolvedPort.error) {
