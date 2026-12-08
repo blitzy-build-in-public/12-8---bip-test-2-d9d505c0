@@ -53,7 +53,7 @@ function sendPlainText(res, statusCode, body) {
   res.end(body);
 }
 
-// Runs the request pipeline - parse, log, match, respond - behind a fault guard.
+// Runs the request pipeline of parse, log, match and respond, behind a fault guard.
 function handleRequest(req, res) {
   try {
     const requestPath = parseRequestPath(req.url);
@@ -80,6 +80,20 @@ function handleRequest(req, res) {
     } catch {
       res.destroy();
     }
+  }
+}
+
+// Answers a CONNECT request on its raw socket, since Node never passes CONNECT to handleRequest.
+function handleConnect(req, socket) {
+  try {
+    logRequest(req.method, parseRequestPath(req.url));
+    if (!socket.destroyed) {
+      socket.end('HTTP/1.1 404 Not Found\r\n'
+        + `Content-Type: ${CONTENT_TYPE}\r\nContent-Length: ${NOT_FOUND_BODY.length}\r\n`
+        + `Connection: close\r\n\r\n${NOT_FOUND_BODY}`);
+    }
+  } catch {
+    socket.destroy();
   }
 }
 
@@ -118,16 +132,34 @@ function shutdown(server, sockets, signal) {
   sockets.clear();
 }
 
-// Resolves configuration, starts the server, and wires request, connection, error and
-// signal handling in the order the runtime contract requires.
+// Resolves configuration, starts the server, and wires connection, error and signal handling
+// in the order their handlers require.
 function startServer() {
-  // A console stream reports a write failure asynchronously, so the handler's try/catch never sees
-  // it and an unhandled 'error' event on it would end the process. Ignoring it keeps the fixed 500
-  // and the status-0 shutdown in control; nothing is logged, since the stream itself has failed.
-  const ignoreStreamError = () => {};
+  // A console stream reports a write failure asynchronously, so the request handler's try/catch
+  // never sees it and an unhandled 'error' event on it would end the process. Attaching a handler
+  // keeps the process serving, and the first failure of either stream is reported once on the
+  // other one so that losing the log lines is never silent.
+  let streamFailureReported = false;
 
-  process.stdout.on('error', ignoreStreamError);
-  process.stderr.on('error', ignoreStreamError);
+  process.stdout.on('error', (error) => {
+    if (streamFailureReported) {
+      return;
+    }
+
+    streamFailureReported = true;
+    console.error(`Failed to write to stdout: ${error.code || 'unknown'}. `
+      + 'Further stdout output is lost.');
+  });
+
+  process.stderr.on('error', (error) => {
+    if (streamFailureReported) {
+      return;
+    }
+
+    streamFailureReported = true;
+    console.log(`Failed to write to stderr: ${error.code || 'unknown'}. `
+      + 'Further stderr output is lost.');
+  });
 
   const resolvedPort = resolvePort(process.env.PORT);
 
@@ -148,6 +180,9 @@ function startServer() {
   // The error handler is registered before listen() because bind failures are emitted
   // asynchronously on a later tick and a handler added afterwards would miss them.
   server.on('error', handleServerError);
+
+  // CONNECT arrives on its own event, so it needs its own listener for the catch-all response.
+  server.on('connect', handleConnect);
 
   server.listen(resolvedPort.port, () => {
     console.log(`Server listening on port ${resolvedPort.port}`);
