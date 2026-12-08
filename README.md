@@ -52,6 +52,17 @@ is the code, not the manifest, that keeps the program valid on 18.0.0 and every 
 npm is needed only for the optional `npm start` command. Running `node server.js` needs nothing
 beyond the Node.js runtime.
 
+`curl` is needed only for the requests documented in the Testing and Bind failure sections below.
+The server itself never calls it. Check that it is installed:
+
+```bash
+curl --version
+```
+
+Any output means it is available: the first line begins with `curl` followed by the version. If
+your shell reports `command not found`, install `curl` with your platform's package manager before
+running those commands. It is not needed to start the server.
+
 ## Installation
 
 None.
@@ -84,8 +95,10 @@ Server listening on port 3000
 banner lines first, then the same startup line.
 
 The process then stays in the foreground serving requests, so leave it running and open a second
-terminal for the requests below. The port is bound on the default interface, so
-`http://localhost:3000/` and `http://127.0.0.1:3000/` both reach it.
+terminal for the requests below. The server listens on all interfaces — `server.listen(port)` is
+given no host, so it binds the unspecified address, IPv6 `::` with IPv4 fallback — and both
+`http://localhost:3000/` and `http://127.0.0.1:3000/` reach it. Any other host that can route to
+this machine can reach the port as well, so run the server only on a network you trust.
 
 ## Testing
 
