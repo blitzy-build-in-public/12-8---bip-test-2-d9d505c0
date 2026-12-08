@@ -221,9 +221,12 @@ Received SIGINT, shutting down
 Server closed
 ```
 
-The process then exits with status 0. On shutdown the listener stops accepting new connections, the
-connections still open are destroyed, and the port is released straight away, so the same command
-starts again without waiting for a timeout.
+The server process then exits with status 0, so a shell where `node server.js` was the foreground
+command reports 0. When you started it with `npm start`, npm is the foreground process and reports
+the signal it received instead — exit status 130 on Linux and macOS — after the server has
+closed. On shutdown the listener stops accepting new connections, the connections still open are
+destroyed, and the port is released straight away, so the same command starts again without waiting
+for a timeout.
 
 ## Environment variable configuration
 
